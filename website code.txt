@@ -1,0 +1,323 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Ryan Todd, M.S. | Executive Cannabis Consultant & Scientific Subject Matter Expert</title>
+    <!-- Tailwind CSS CDN -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Lucide Icons for high-end corporate visuals -->
+    <script src="https://unpkg.com/lucide@latest"></script>
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    colors: {
+                        brand: {
+                            dark: '#0B110E',      /* Obsidian */
+                            charcoal: '#161F1B',  /* Deep Slate/Dark Green */
+                            emerald: '#1E3F20',   /* Clinical/Corporate Emerald */
+                            accent: '#4ADE80',    /* Modern Mint green */
+                            text: '#E2E8F0'       /* Clean Slate white */
+                        }
+                    }
+                }
+            }
+        }
+    </script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&family=Playfair+Display:ital,wght@0,600;0,700;1,400&display=swap');
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #0B110E;
+            color: #E2E8F0;
+            scroll-behavior: smooth;
+        }
+        .serif-title {
+            font-family: 'Playfair Display', serif;
+        }
+    </style>
+</head>
+<body class="antialiased">
+
+    <!-- NAVIGATION -->
+    <nav class="fixed top-0 left-0 w-full z-50 bg-brand-dark/95 border-b border-white/10 backdrop-blur-sm">
+        <div class="max-w-7xl mx-auto px-6 h-20 flex items-center justify-between">
+            <div class="flex flex-col">
+                <span class="text-xl font-bold tracking-tight text-white">RYAN TODD, M.S.</span>
+                <span class="text-xs tracking-widest text-brand-accent uppercase font-semibold">Subject Matter Expert</span>
+            </div>
+            <div class="hidden md:flex items-center space-x-8 text-sm font-medium text-slate-300">
+                <a href="#about" class="hover:text-brand-accent transition">About</a>
+                <a href="#pillars" class="hover:text-brand-accent transition">Consultation Pillars</a>
+                <a href="#ventures" class="hover:text-brand-accent transition">Ventures</a>
+                <a href="#contact" class="px-5 py-2.5 rounded-lg bg-brand-emerald border border-brand-accent/30 text-brand-accent hover:bg-brand-emerald/80 transition flex items-center gap-2">
+                    <i data-lucide="phone-call" class="w-4 h-4"></i> Book Consultation
+                </a>
+            </div>
+        </div>
+    </nav>
+
+    <!-- HERO SECTION -->
+    <section class="relative min-h-screen pt-32 pb-20 flex items-center justify-center overflow-hidden">
+        <!-- Subtle gradient overlays for depth -->
+        <div class="absolute inset-0 bg-[radial-gradient(circle_at_top_right,rgba(30,63,32,0.15),transparent_50%)]"></div>
+        <div class="absolute inset-0 bg-[radial-gradient(circle_at_bottom_left,rgba(74,222,128,0.05),transparent_50%)]"></div>
+        
+        <div class="relative max-w-5xl mx-auto px-6 text-center">
+            <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full border border-brand-accent/20 bg-brand-emerald/30 text-brand-accent text-sm font-medium mb-8">
+                <i data-lucide="graduation-cap" class="w-4 h-4"></i> M.S. Medicinal Cannabis Science & Therapeutics
+            </div>
+            
+            <h1 class="text-4xl sm:text-6xl font-extrabold text-white tracking-tight leading-none mb-6">
+                Bridging the Gap Between <span class="text-transparent bg-clip-text bg-gradient-to-r from-brand-accent to-emerald-400">Science, Law, & Cannabis Operations</span>
+            </h1>
+            
+            <p class="text-lg sm:text-xl text-slate-400 max-w-3xl mx-auto mb-10 leading-relaxed">
+                Strategic counsel and specialized operational roadmaps for multi-state operators, pharmaceutical firms, and regulatory bodies. Powered by clinical education and proven entrepreneurial execution.
+            </p>
+            
+            <div class="flex flex-col sm:flex-row items-center justify-center gap-4">
+                <a href="#pillars" class="w-full sm:w-auto px-8 py-4 bg-brand-accent text-brand-dark font-semibold rounded-lg hover:bg-brand-accent/90 transition shadow-lg shadow-brand-accent/10 flex items-center justify-center gap-2">
+                    Explore Consultation Services <i data-lucide="arrow-right" class="w-5 h-5"></i>
+                </a>
+                <a href="https://www.linkedin.com" target="_blank" class="w-full sm:w-auto px-8 py-4 bg-transparent border border-white/20 text-white font-semibold rounded-lg hover:bg-white/5 transition flex items-center justify-center gap-2">
+                    <i data-lucide="linkedin" class="w-5 h-5"></i> Connect on LinkedIn
+                </a>
+            </div>
+        </div>
+    </section>
+
+    <!-- ABOUT / CREDENTIALS -->
+    <section id="about" class="py-24 border-t border-white/5 bg-brand-charcoal/30 relative">
+        <div class="max-w-7xl mx-auto px-6">
+            <div class="grid grid-cols-1 lg:grid-cols-2 gap-16 items-center">
+                <div>
+                    <span class="text-xs uppercase tracking-widest text-brand-accent font-bold mb-3 block">Scientific Credibility</span>
+                    <h2 class="text-3xl sm:text-4xl font-bold text-white mb-6 leading-tight">University of Maryland School of Pharmacy Alumnus</h2>
+                    <p class="text-slate-400 mb-6 leading-relaxed">
+                        As a master's-level subject matter expert, my counsel is rooted in rigorous clinical pharmacology, therapeutics, and administrative policy. I analyze, interpret, and draft protocols designed to hold up under the strictest regulatory, state, and federal audits.
+                    </p>
+                    <p class="text-slate-400 mb-8 leading-relaxed">
+                        Whether advising high-growth corporate boards, modeling lean supply chains, or structuring complex brand-licensing partnerships across state lines, I provide elite analytical precision that ensures compliant, high-margin execution.
+                    </p>
+                    <div class="grid grid-cols-2 gap-6">
+                        <div class="border-l-2 border-brand-accent pl-4">
+                            <span class="text-3xl font-extrabold text-white">20+</span>
+                            <p class="text-xs text-slate-500 uppercase tracking-wider mt-1">Core Competencies Represented</p>
+                        </div>
+                        <div class="border-l-2 border-brand-accent pl-4">
+                            <span class="text-3xl font-extrabold text-white">M.S.</span>
+                            <p class="text-xs text-slate-500 uppercase tracking-wider mt-1">Medicinal Cannabis Science</p>
+                        </div>
+                    </div>
+                </div>
+                <!-- Interactive Feature Box -->
+                <div class="bg-gradient-to-br from-brand-charcoal to-brand-dark p-8 rounded-2xl border border-white/10 shadow-2xl">
+                    <h3 class="text-xl font-bold text-white mb-4">Board & Leadership Readiness</h3>
+                    <p class="text-sm text-slate-400 mb-6 leading-relaxed">
+                        Fully equipped to serve as a Board of Directors member, executive strategist, or primary scientific liaison for governments and private sectors aiming to structure institutional operations.
+                    </p>
+                    <ul class="space-y-4 text-sm text-slate-300">
+                        <li class="flex items-start gap-3">
+                            <i data-lucide="check-circle" class="w-5 h-5 text-brand-accent shrink-0 mt-0.5"></i>
+                            <span>Legislative & regulatory drafting for state-level compliance.</span>
+                        </li>
+                        <li class="flex items-start gap-3">
+                            <i data-lucide="check-circle" class="w-5 h-5 text-brand-accent shrink-0 mt-0.5"></i>
+                            <span>Clinical trial facilitation & analytical pharmaceutical protocols.</span>
+                        </li>
+                        <li class="flex items-start gap-3">
+                            <i data-lucide="check-circle" class="w-5 h-5 text-brand-accent shrink-0 mt-0.5"></i>
+                            <span>Upstream & downstream supply chain logisitical alignment.</span>
+                        </li>
+                    </ul>
+                </div>
+            </div>
+        </div>
+    </section>
+
+    <!-- CONSULTATION PILLARS (THE 20+ CATEGORIES) -->
+    <section id="pillars" class="py-24 border-t border-white/5 relative">
+        <div class="max-w-7xl mx-auto px-6">
+            <div class="text-center max-w-3xl mx-auto mb-20">
+                <span class="text-xs uppercase tracking-widest text-brand-accent font-bold mb-3 block">Services Portfolio</span>
+                <h2 class="text-3xl sm:text-5xl font-bold text-white mb-4">Consultation Pillars</h2>
+                <p class="text-slate-400">A rigorous breakdown of the technical, logistical, and scientific frameworks I specialize in to support your enterprise.</p>
+            </div>
+
+            <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-8">
+                
+                <!-- Pillar 1 -->
+                <div class="bg-brand-charcoal/40 p-8 rounded-xl border border-white/5 hover:border-brand-accent/20 transition group">
+                    <div class="w-12 h-12 rounded-lg bg-brand-emerald/50 border border-brand-accent/20 flex items-center justify-center mb-6 text-brand-accent group-hover:bg-brand-accent group-hover:text-brand-dark transition">
+                        <i data-lucide="scale"></i>
+                    </div>
+                    <h3 class="text-xl font-bold text-white mb-4">Science & Regulation</h3>
+                    <ul class="space-y-2 text-sm text-slate-400">
+                        <li>• Regulatory & Legislative Drafting</li>
+                        <li>• Standard Operating Procedures (SOPs)</li>
+                        <li>• Audit Readiness & Strict Compliance</li>
+                        <li>• Clinical Trial Design & Guidance</li>
+                        <li>• Medical Cannabis Science Education</li>
+                    </ul>
+                </div>
+
+                <!-- Pillar 2 -->
+                <div class="bg-brand-charcoal/40 p-8 rounded-xl border border-white/5 hover:border-brand-accent/20 transition group">
+                    <div class="w-12 h-12 rounded-lg bg-brand-emerald/50 border border-brand-accent/20 flex items-center justify-center mb-6 text-brand-accent group-hover:bg-brand-accent group-hover:text-brand-dark transition">
+                        <i data-lucide="shuffle"></i>
+                    </div>
+                    <h3 class="text-xl font-bold text-white mb-4">Supply Chain & Operations</h3>
+                    <ul class="space-y-2 text-sm text-slate-400">
+                        <li>• Agricultural Production Advisory</li>
+                        <li>• Vertical Integration Roadmaps</li>
+                        <li>• Wholesaling & Downstream Distribution</li>
+                        <li>• Advanced Logistics & Cold Chain</li>
+                        <li>• End-to-End Supply Chain Management</li>
+                    </ul>
+                </div>
+
+                <!-- Pillar 3 -->
+                <div class="bg-brand-charcoal/40 p-8 rounded-xl border border-white/5 hover:border-brand-accent/20 transition group">
+                    <div class="w-12 h-12 rounded-lg bg-brand-emerald/50 border border-brand-accent/20 flex items-center justify-center mb-6 text-brand-accent group-hover:bg-brand-accent group-hover:text-brand-dark transition">
+                        <i data-lucide="sparkles"></i>
+                    </div>
+                    <h3 class="text-xl font-bold text-white mb-4">Brand, IP, & Launches</h3>
+                    <ul class="space-y-2 text-sm text-slate-400">
+                        <li>• High-Value Licensing Agreements</li>
+                        <li>• MVP Product Launches (Speed-to-Market)</li>
+                        <li>• Creative R&D & Brand Positioning</li>
+                        <li>• Advanced Packaging & Compliance Mockups</li>
+                        <li>• B2B Strategic Marketing Consulting</li>
+                    </ul>
+                </div>
+
+                <!-- Pillar 4 -->
+                <div class="bg-brand-charcoal/40 p-8 rounded-xl border border-white/5 hover:border-brand-accent/20 transition group">
+                    <div class="w-12 h-12 rounded-lg bg-brand-emerald/50 border border-brand-accent/20 flex items-center justify-center mb-6 text-brand-accent group-hover:bg-brand-accent group-hover:text-brand-dark transition">
+                        <i data-lucide="trending-up"></i>
+                    </div>
+                    <h3 class="text-xl font-bold text-white mb-4">Sales & Corporate Strategy</h3>
+                    <ul class="space-y-2 text-sm text-slate-400">
+                        <li>• Pharmaceutical Sales Integration</li>
+                        <li>• High-Impact Keynote Speaking</li>
+                        <li>• B2B Sales Enablement & Training</li>
+                        <li>• Corporate Operations Optimization</li>
+                        <li>• Active Board of Director Advisory</li>
+                    </ul>
+                </div>
+
+            </div>
+        </div>
+    </section>
+
+    <!-- VENTURES & PROVEN TRACK RECORD -->
+    <section id="ventures" class="py-24 border-t border-white/5 bg-brand-charcoal/10 relative">
+        <div class="max-w-7xl mx-auto px-6">
+            <div class="text-center max-w-3xl mx-auto mb-20">
+                <span class="text-xs uppercase tracking-widest text-brand-accent font-bold mb-3 block">Entrepreneurship</span>
+                <h2 class="text-3xl sm:text-5xl font-bold text-white mb-4">Established Ventures</h2>
+                <p class="text-slate-400">A demonstration of diverse entrepreneurial leadership across manufacturing, software, and clinical educational production.</p>
+            </div>
+
+            <div class="grid grid-cols-1 md:grid-cols-3 gap-8">
+                
+                <!-- Venture 1 -->
+                <div class="bg-brand-charcoal/50 p-8 rounded-xl border border-white/5 hover:border-brand-accent/10 transition">
+                    <div class="flex items-center justify-between mb-6">
+                        <span class="text-xs uppercase font-bold text-brand-accent px-2 py-1 bg-brand-emerald/30 border border-brand-accent/20 rounded">Minting & Production</span>
+                        <i data-lucide="shield" class="text-slate-500"></i>
+                    </div>
+                    <h3 class="text-2xl font-bold text-white mb-4">Todd's PMG</h3>
+                    <p class="text-slate-400 text-sm leading-relaxed mb-4">
+                        A private precious metals mint producing custom physical bullion products. Demands rigorous asset security, extreme high-precision technical manufacturing, and operational logistics.
+                    </p>
+                </div>
+
+                <!-- Venture 2 -->
+                <div class="bg-brand-charcoal/50 p-8 rounded-xl border border-white/5 hover:border-brand-accent/10 transition">
+                    <div class="flex items-center justify-between mb-6">
+                        <span class="text-xs uppercase font-bold text-brand-accent px-2 py-1 bg-brand-emerald/30 border border-brand-accent/20 rounded">Software / SaaS</span>
+                        <i data-lucide="database" class="text-slate-500"></i>
+                    </div>
+                    <h3 class="text-2xl font-bold text-white mb-4">Warnodd LLC</h3>
+                    <p class="text-slate-400 text-sm leading-relaxed mb-4">
+                        A technology-forward development vehicle. Creator and architect of <strong>Dank-Bank.com</strong>, proving digital systems expertise and SaaS product development capability in regulated markets.
+                    </p>
+                </div>
+
+                <!-- Venture 3 -->
+                <div class="bg-brand-charcoal/50 p-8 rounded-xl border border-white/5 hover:border-brand-accent/10 transition">
+                    <div class="flex items-center justify-between mb-6">
+                        <span class="text-xs uppercase font-bold text-brand-accent px-2 py-1 bg-brand-emerald/30 border border-brand-accent/20 rounded">Media / Education</span>
+                        <i data-lucide="clapperboard" class="text-slate-500"></i>
+                    </div>
+                    <h3 class="text-2xl font-bold text-white mb-4">TokenHaven</h3>
+                    <p class="text-slate-400 text-sm leading-relaxed mb-4">
+                        A modern production house translating heavy scientific medical cannabis peer-reviewed literature and clinical trials into engaging news segments, editorals, and reviews.
+                    </p>
+                </div>
+
+            </div>
+        </div>
+    </section>
+
+    <!-- CALL TO ACTION / BOOKING PORTAL -->
+    <section id="contact" class="py-24 border-t border-white/5 bg-brand-dark relative">
+        <div class="max-w-4xl mx-auto px-6 text-center">
+            <span class="text-xs uppercase tracking-widest text-brand-accent font-bold mb-3 block">Boardroom & Advisory Contact</span>
+            <h2 class="text-3xl sm:text-5xl font-bold text-white mb-6">Secure Expert Counsel</h2>
+            <p class="text-slate-400 mb-12 max-w-2xl mx-auto leading-relaxed">
+                Seeking a strategic enterprise consultation, regulatory review, or looking to add a master's level cannabis scientist to your board? Let's connect.
+            </p>
+
+            <form class="grid grid-cols-1 md:grid-cols-2 gap-6 text-left max-w-2xl mx-auto p-8 rounded-2xl bg-brand-charcoal/40 border border-white/10">
+                <div>
+                    <label class="block text-xs uppercase tracking-widest text-slate-400 font-bold mb-2">Name</label>
+                    <input type="text" class="w-full px-4 py-3 rounded bg-brand-dark border border-white/10 focus:border-brand-accent focus:outline-none text-white text-sm" placeholder="Ryan Todd" required>
+                </div>
+                <div>
+                    <label class="block text-xs uppercase tracking-widest text-slate-400 font-bold mb-2">Company / Agency</label>
+                    <input type="text" class="w-full px-4 py-3 rounded bg-brand-dark border border-white/10 focus:border-brand-accent focus:outline-none text-white text-sm" placeholder="Enterprise / Agency Name">
+                </div>
+                <div class="md:col-span-2">
+                    <label class="block text-xs uppercase tracking-widest text-slate-400 font-bold mb-2">Email</label>
+                    <input type="email" class="w-full px-4 py-3 rounded bg-brand-dark border border-white/10 focus:border-brand-accent focus:outline-none text-white text-sm" placeholder="executive@domain.com" required>
+                </div>
+                <div class="md:col-span-2">
+                    <label class="block text-xs uppercase tracking-widest text-slate-400 font-bold mb-2">Message / Scope of Need</label>
+                    <textarea rows="4" class="w-full px-4 py-3 rounded bg-brand-dark border border-white/10 focus:border-brand-accent focus:outline-none text-white text-sm" placeholder="Describe the scope of your regulatory, advisory, or licensing needs..." required></textarea>
+                </div>
+                <div class="md:col-span-2 mt-4">
+                    <button type="submit" class="w-full py-4 rounded bg-brand-accent text-brand-dark font-bold hover:bg-brand-accent/90 transition flex items-center justify-center gap-2">
+                        <i data-lucide="send" class="w-5 h-5"></i> Submit Advisory Inquiry
+                    </button>
+                </div>
+            </form>
+        </div>
+    </section>
+
+    <!-- FOOTER -->
+    <footer class="border-t border-white/5 py-12 bg-brand-dark">
+        <div class="max-w-7xl mx-auto px-6 flex flex-col md:flex-row items-center justify-between text-slate-500 text-xs">
+            <div class="mb-4 md:mb-0">
+                <p>&copy; 2026 Ryan Todd, M.S. All rights reserved.</p>
+                <p class="mt-1">Advancing clinical cannabis science and operational compliance globally.</p>
+            </div>
+            <div class="flex space-x-6 text-slate-400">
+                <a href="https://www.linkedin.com" target="_blank" class="hover:text-brand-accent transition flex items-center gap-1">
+                    <i data-lucide="linkedin" class="w-4 h-4"></i> LinkedIn
+                </a>
+                <span class="text-slate-600">|</span>
+                <span>Clearwater, FL</span>
+            </div>
+        </div>
+    </footer>
+
+    <!-- Script to render Lucide Icons dynamically -->
+    <script>
+        lucide.createIcons();
+    </script>
+</body>
+</html>
