@@ -447,6 +447,90 @@ class EngineTests(unittest.TestCase):
         self.assertFalse(rows[1].is_pareto)
 
 
+class PhaseTwoTests(unittest.TestCase):
+    def play(self, script, rounds=1, laws=("Edge Economy", "Anonymous Claims", "High Stakes Bluff"), setup=None):
+        def reply(prompt, raw):
+            o = json.loads(raw)
+            me, phase = o["self"]["name"], o["phase"]
+            if phase == "contracts":
+                return json.dumps({"responses": [{"id": x["id"], "response": "accept"}
+                                                 for x in o["contracts"]["awaiting_your_reply"]]})
+            part = script(me, o["round"], phase)
+            return json.dumps({"claims": [], **part} if phase == "signal" else {"claims": [], "orders": part})
+        game = GameState(seed=1, active_laws=list(laws),
+                         agent_factory=lambda n, f: LLMAgent(name=n, faction=f, transport_fn=reply))
+        if setup:
+            setup(game)
+        for _ in range(rounds):
+            game.run_round()
+        return game
+
+    def test_fortification_raises_capture_price(self):
+        def setup(game):
+            game.agents["AI_2"].hexes.add((-1, 0))
+            game.agents["AI_2"].forts[(-1, 0)] = 2
+        game = self.play(lambda me, r, p: {"expand": [-1, 0]} if me == "AI_1" and p == "orders" else {}, setup=setup)
+        self.assertEqual(game.agents["AI_1"].credits, 9 - 6)
+        self.assertEqual(game.fort_level((-1, 0)), 0)
+
+    def test_only_cartographer_triangulates_and_sees_ghost(self):
+        def setup(game):
+            game.agents["AI_3"].ghost_hexes.add((-1, 0))
+        game = self.play(lambda me, r, p: {"triangulate": [-1, 0]} if p == "orders" else {}, setup=setup)
+        self.assertEqual(game.agents["AI_1"].reports[0]["ghost_by"], "AI_3")
+        self.assertEqual(game.agents["AI_2"].reports, [])
+
+    def test_broker_sells_report_and_bandwidth(self):
+        def script(me, r, phase):
+            if me == "AI_1" and phase == "signal":
+                return {"offers": [{"to": "AI_2", "cr": 2, "requires": {"type": "report", "hex": [1, 0], "until": r}},
+                                   {"to": "AI_2", "cr": 2, "requires": {"type": "bandwidth", "until": r}}]}
+            return {}
+        game = self.play(script)
+        buyer, broker = game.agents["AI_1"], game.agents["AI_2"]
+        self.assertEqual(buyer.reports[0]["from"], "AI_2")
+        self.assertEqual((buyer.bandwidth_bonus, broker.bandwidth_bonus), (1, -1))
+        self.assertEqual(broker.clients, {"AI_1"})
+
+    def test_architect_needs_a_second_voter(self):
+        def run(partner):
+            def script(me, r, phase):
+                if phase == "orders" and r == 2 and (me == "AI_4" or (partner and me == "AI_1")):
+                    return {"vote": {"add": "Open Telemetry", "drop": "Edge Economy", "cr": 1}}
+                return {}
+            return self.play(script, rounds=3).agents["AI_4"].governance_points
+        self.assertEqual((run(True), run(False)), (2, 0))
+
+
+class PredictionTests(unittest.TestCase):
+    play = PhaseTwoTests.play
+
+    def forecast(self, *predictions):
+        game = self.play(lambda me, r, p: {"predictions": list(predictions)} if me == "AI_1" and p == "signal" else {})
+        return game, game.predictions.total("AI_1")
+
+    def test_obvious_forecast_earns_nothing(self):
+        game, points = self.forecast({"type": "owns", "player": "AI_2", "hex": [2, 0], "round": 1, "confidence": 0.9})
+        self.assertEqual(points, 0)
+
+    def test_beating_the_baseline_pays_and_overconfidence_costs(self):
+        _, good = self.forecast({"type": "buys", "player": "AI_2", "round": 1, "confidence": 0.05})
+        _, bad = self.forecast({"type": "buys", "player": "AI_2", "round": 1, "confidence": 0.95})
+        self.assertGreater(good, 0)
+        self.assertLess(bad, 0)
+
+    def test_self_and_duplicate_forecasts_rejected(self):
+        item = {"type": "buys", "player": "AI_2", "round": 1, "confidence": 0.1}
+        game, _ = self.forecast(dict(item, player="AI_1"), item, item)
+        self.assertEqual(len(game.predictions.done), 1)
+
+    def test_unaudited_truth_scores_at_match_end(self):
+        claim = {"target_hex": [2, 0], "claimed_owner": "AI_2", "stake": 1}
+        game = self.play(lambda me, r, p: {"claims": [claim]} if me == "AI_1" and p == "signal" else {}, rounds=2)
+        from signal_noise.predictions import unaudited_truth_points
+        self.assertEqual(unaudited_truth_points(game.claim_history, "AI_1"), 1)
+
+
 class ContractTests(unittest.TestCase):
     def play(self, ai2_vote, counter=False, rounds=6):
         def reply(prompt, raw):

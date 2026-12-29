@@ -25,6 +25,12 @@ class ContractBook:
             h = term.get("hex")
             if isinstance(h, (list, tuple)) and len(h) == 2 and all(type(v) is int for v in h) and tuple(h) in HEX_TERRAIN:
                 return {"type": kind, "hex": list(h), "until": until}
+        if kind in ("report", "bandwidth") and until == state.round_num:
+            if kind == "bandwidth":
+                return {"type": kind, "until": until}
+            h = term.get("hex")
+            if isinstance(h, (list, tuple)) and len(h) == 2 and all(type(v) is int for v in h) and tuple(h) in HEX_TERRAIN:
+                return {"type": kind, "hex": list(h), "until": until}
         if kind == "no_audit":
             return {"type": kind, "until": until}
         return None
@@ -94,6 +100,12 @@ class ContractBook:
 
     def _breached(self, state, term, actor: str, other: str, orders: Dict) -> bool:
         mine = orders.get(actor, {})
+        if term["type"] == "report":
+            return not state.deliver_report(actor, other, tuple(term["hex"]))
+        if term["type"] == "bandwidth":
+            state.agents[actor].bandwidth_bonus -= 1
+            state.agents[other].bandwidth_bonus += 1
+            return False
         if term["type"] == "no_expand":
             target = mine.get("expand")
             return target is not None and list(target) == term["hex"]
@@ -127,6 +139,8 @@ class ContractBook:
                 self._mark(actor, not broken)
                 if side == "requires":
                     payee = deal["from"] if broken else deal["to"]
+                    if not broken and deal["cr"] >= 2 and state.agents[deal["to"]].faction == "Broker":
+                        state.agents[deal["to"]].clients.add(deal["from"])
                     state.agents[payee].credits += deal["cr"]
                 events.append({"contract": deal["id"], "by": actor, "side": side,
                                "status": deal[side + "_status"]})

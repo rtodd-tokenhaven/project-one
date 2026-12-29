@@ -38,6 +38,8 @@ def snapshot():
         "round": current_game.round_num,
         "finished": current_game.round_num > 8,
         "event_log": current_game.event_log[-12:],
+        "round_digest": current_game.last_round_digest,
+        "score_components": current_game.score_components(),
     }
     if current_game.round_num > 8:
         metrics = current_game.score_and_finish()

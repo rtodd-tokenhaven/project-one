@@ -60,6 +60,8 @@ function render(state) {
   renderMap(obs.board_view);
   renderClaims(obs.public_claims);
   renderEvents(state.event_log);
+  renderScoreboard(state.score_components || {});
+  renderDigest(state.round_digest || {});
   renderControls(obs);
 
   if (state.finished) {
@@ -132,6 +134,48 @@ function renderEvents(events) {
     const item = document.createElement("li");
     item.textContent = `R${event.round} · ${event.message}`;
     list.appendChild(item);
+  });
+}
+
+function renderScoreboard(components) {
+  const container = document.getElementById("scoreboard");
+  container.innerHTML = "";
+  Object.entries(components).forEach(([faction, component]) => {
+    const total = Object.values(component).reduce((sum, value) => sum + value, 0);
+    const row = document.createElement("div");
+    row.className = "score-row";
+    row.innerHTML = `
+      <strong>${faction} · ${total} OAS</strong>
+      <span>Physical ${component.physical || 0}</span>
+      <span>Epistemic ${component.epistemic || 0}</span>
+      <span>Faction ${component.faction_bonus || 0}</span>
+      <span>Truth ${component.unaudited_truth || 0}</span>
+      <span>Forecast ${component.forecast || 0}</span>
+    `;
+    container.appendChild(row);
+  });
+}
+
+function renderDigest(digest) {
+  const container = document.getElementById("round-digest");
+  container.innerHTML = "";
+  if (!digest || !digest.round) {
+    container.innerHTML = '<p class="claim">No round digest yet.</p>';
+    return;
+  }
+  const rejections = digest.rejections || {};
+  const planResults = digest.plan_results || {};
+  Object.keys({ ...rejections, ...planResults }).forEach(agent => {
+    const card = document.createElement("div");
+    card.className = "digest-agent";
+    const rejected = rejections[agent] || [];
+    const plans = planResults[agent] || [];
+    card.innerHTML = `
+      <strong>${agent}</strong>
+      <p>${rejected.length ? rejected.join("<br>") : "No rejected orders."}</p>
+      <p>${plans.length ? plans.map(item => `${item.branch || "plan"}: ${item.status}`).join("<br>") : "No plan results."}</p>
+    `;
+    container.appendChild(card);
   });
 }
 

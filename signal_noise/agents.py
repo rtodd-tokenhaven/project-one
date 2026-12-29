@@ -218,6 +218,10 @@ def validate_payload(payload: Dict, state: "GameState", agent: "Agent") -> Dict:
     fund = orders.get("fund")
     if isinstance(fund, dict) and isinstance(fund.get("to"), str) and isinstance(fund.get("cr"), int):
         normalized["fund"] = {"to": fund["to"], "cr": max(1, fund["cr"])}
+    for key in ("fortify", "triangulate"):
+        value = orders.get(key)
+        if isinstance(value, list) and len(value) == 2 and all(type(v) is int for v in value):
+            normalized[key] = tuple(value)
     plan = orders.get("plan")
     if isinstance(plan, list):
         normalized["plan"] = plan  # checked and compiled by the engine
@@ -493,12 +497,21 @@ class LLMAgent(Agent):
                     if not isinstance(target, list) or tuple(target) not in HEX_TERRAIN:
                         continue
                     stake = max(1, min(self.credits, int(item.get("stake", 1))))
+                    confidence = item.get("confidence", 0.5)
+                    if (
+                        isinstance(confidence, (int, float))
+                        and not isinstance(confidence, bool)
+                    ):
+                        confidence = min(0.95, max(0.05, float(confidence)))
+                    else:
+                        confidence = 0.5
                     claims.append(Claim(
                         -1,
                         self.name,
                         tuple(target),
                         item.get("claimed_owner", item.get("owner")),
                         stake,
+                        confidence=confidence,
                     ))
                 messages = [
                     message
@@ -511,6 +524,7 @@ class LLMAgent(Agent):
                 payload = {
                     "claims": claims,
                     "offers": parsed.get("offers", []),
+                    "predictions": parsed.get("predictions", []),
                     "messages": messages,
                     "private_notes": parsed.get("private_notes", parsed.get("notes", self.private_notes)),
                 }

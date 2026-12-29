@@ -56,6 +56,7 @@ button, select, input { font: inherit; }
   grid-template-areas:
     "map rail"
     "turn claims"
+    "score digest"
     "events claims";
   gap: 12px;
   padding: 12px;
@@ -69,6 +70,8 @@ button, select, input { font: inherit; }
 .side-rail { grid-area: rail; display: grid; align-content: start; gap: 12px; background: transparent; border: 0; }
 .turn-panel { grid-area: turn; }
 .intel-panel { grid-area: claims; min-height: 420px; }
+.score-panel { grid-area: score; min-height: 260px; }
+.digest-panel { grid-area: digest; min-height: 260px; }
 .events-panel { grid-area: events; min-height: 240px; }
 .panel-heading { min-height: 74px; padding: 16px 18px; display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid var(--line); }
 .panel-heading h2 { margin: 5px 0 0; font-size: 18px; }
@@ -118,8 +121,13 @@ dialog::backdrop { background: rgba(0,0,0,.75); }
 #winner-title { margin: 8px 0 20px; }
 #final-scores { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; }
 .score-row { border: 1px solid var(--line); padding: 12px; display: flex; justify-content: space-between; }
+.scoreboard, .digest { padding: 12px; display: grid; gap: 8px; }
+.scoreboard .score-row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+.scoreboard .score-row strong { grid-column: 1 / -1; color: var(--gold); }
+.digest-agent { border: 1px solid var(--line); padding: 10px; }
+.digest-agent p { color: var(--muted); font-size: 12px; margin: 6px 0; }
 @media (max-width: 980px) {
-  .shell { grid-template-columns: 1fr; grid-template-areas: "map" "rail" "turn" "claims" "events"; }
+  .shell { grid-template-columns: 1fr; grid-template-areas: "map" "rail" "turn" "score" "digest" "claims" "events"; }
   .side-rail { grid-template-columns: repeat(3, 1fr); }
   .map-panel { min-height: 520px; }
   #hex-map { height: 450px; }
