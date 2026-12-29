@@ -218,6 +218,9 @@ def validate_payload(payload: Dict, state: "GameState", agent: "Agent") -> Dict:
     fund = orders.get("fund")
     if isinstance(fund, dict) and isinstance(fund.get("to"), str) and isinstance(fund.get("cr"), int):
         normalized["fund"] = {"to": fund["to"], "cr": max(1, fund["cr"])}
+    plan = orders.get("plan")
+    if isinstance(plan, list):
+        normalized["plan"] = plan  # checked and compiled by the engine
     draft = orders.get("draft_law")
     if isinstance(draft, str):
         normalized["draft_law"] = draft
@@ -507,6 +510,7 @@ class LLMAgent(Agent):
                 ]
                 payload = {
                     "claims": claims,
+                    "offers": parsed.get("offers", []),
                     "messages": messages,
                     "private_notes": parsed.get("private_notes", parsed.get("notes", self.private_notes)),
                 }
@@ -520,6 +524,22 @@ class LLMAgent(Agent):
                 if attempt == 0:
                     continue
         return payload
+
+    def decide_contracts(self, state: "GameState") -> List[Dict]:
+        observation = json.dumps(
+            self.build_observation(state, phase="contracts"), separators=(",", ":"))
+        try:
+            result = self._call_transport(SYSTEM_PROMPT, observation)
+            used = int(result.used_tokens or 0)
+            self.contract_used_tokens += used
+            self.tokens_spent += used
+            if result.timed_out:
+                raise TimeoutError
+            parsed = json.loads(result.text)
+            responses = parsed.get("responses", []) if isinstance(parsed, dict) else []
+            return responses if isinstance(responses, list) else []
+        except (TimeoutError, json.JSONDecodeError, ValueError):
+            return []  # no valid reply: the offer lapses
 
     def decide_orders(self, state: "GameState", inbox: List[Dict]) -> Dict:
         observation = json.dumps(
@@ -541,7 +561,7 @@ class LLMAgent(Agent):
                 self.tokens_spent += self.order_used_tokens
                 self.order_timed_out = result.timed_out
                 self.used_tokens = (
-                    self.signal_used_tokens + self.order_used_tokens
+                    self.signal_used_tokens + self.contract_used_tokens + self.order_used_tokens
                 )
                 self.usage_reported = (
                     result.used_tokens is not None

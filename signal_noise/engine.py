@@ -42,7 +42,23 @@ TERRAIN_POINTS = {"Relay": 2, "Vault": 4, "Market": 1, "Void": 0}
 HEX_DIRECTIONS = [(1, 0), (1, -1), (0, -1), (-1, 0), (-1, 1), (0, 1)]
 
 RULEBOOK = {
-    "version": "0.2.1",
+    "version": "0.5.0",
+    "contracts": (
+        "In signal, offers: [{to, cr, requires, promise}]; each uses 1 bandwidth and locks cr. "
+        "requires is what the recipient must do to be paid; promise (optional) is your own nonbinding commitment. "
+        "Terms: {type: vote, add: law, round: 2|4|6}, {type: no_expand, hex: [q,r], until: n}, {type: no_audit, until: n}. "
+        "In the contracts phase reply {responses: [{id, response: accept|reject|counter, counter: {cr, requires, promise}}]}. "
+        "One counter; the offerer then accepts or rejects. Unanswered offers lapse and are refunded. "
+        "cr is paid when requires is kept and returned if it is broken. Broken terms go on a public record. "
+        "Auditing a hidden claim never breaks no_audit."
+    ),
+    "conditional_orders": (
+        "orders.plan: up to 3 of {if, do, else}. It replaces the expand, link, place_ghost, scan, audit_claim_id "
+        "and buy_market fields. do/else: {action: value}, e.g. {expand: [0,0]} or {buy_market: true}; else may be null. "
+        "if: null, {hex: [q,r], is: empty|mine|taken}, or {credits_at_least: n} (credits left after earlier entries). "
+        "All conditions are checked before anything resolves. A hex test shows only what a scan would, ghosts included; "
+        "testing a hex you cannot see costs the scan price. One action of each kind per round."
+    ),
     "length": "8 rounds, highest score wins",
     "phases": "signal (claims and messages, hidden until all submit), then sealed orders",
     "bandwidth": "claims plus messages share 3 per round, 1 under Protocol Freeze",
@@ -51,7 +67,7 @@ RULEBOOK = {
     "link": "1 CR between two adjacent owned hexes",
     "ghost": "Saboteur only, 2 CR, fake ownership of an unowned adjacent hex",
     "scan": "1 CR, 0 under Open Telemetry, which also shares the result",
-    "audit": "2 CR, Cartographer 1. True claim: auditor pays the stake. False: claimant pays stake x 2 (x 3 under High Stakes Bluff) and loses a random hex. Claims are judged as of the signal phase",
+    "audit": "2 CR, Cartographer 1. Publishing a claim locks stake x 2 (x 3 under High Stakes Bluff); a claim you cannot cover is not published. True claim: auditor pays the stake. False: the locked amount goes to the auditor. Unaudited collateral returns. Claims are judged as of the signal phase",
     "market": "pay the price, receive 3 CR. Price rises 1 per purchase, falls 1 if none, floor 2",
     "fund": "give any whole number of CR to another player",
     "law_vote": "rounds 2, 4, 6: vote {add, drop, cr}; CR weights the vote",
@@ -113,6 +129,7 @@ class Claim:
     is_true: Optional[bool] = None
     signal_owner: Optional[str] = None
     signal_owner_set: bool = False
+    collateral: int = 0
 
 
 @dataclass
@@ -156,6 +173,8 @@ class Agent:
     order_timed_out: bool = False
     obs_hash: str = ""
     barrier_capable: bool = False
+    last_plan_result: List[Dict] = field(default_factory=list)
+    contract_used_tokens: int = 0
 
     def build_observation(
         self,
@@ -242,8 +261,13 @@ class Agent:
             "last_law_vote": state.last_law_vote,
             "phase": phase,
             "rules": RULEBOOK,
+            "last_plan_result": list(self.last_plan_result),
+            "contracts": state.contracts.view(self.name),
             "last_round_audits": list(state.last_audits),
-            "public_deals": list(state.public_deals),
+            "public_deals": [
+                deal for deal in state.public_deals
+                if deal.get("broken") or self.name in (deal.get("from"), deal.get("to"))
+            ],
             "inbox": list(inbox or []),
             "public_claims": [
                 {
@@ -285,6 +309,9 @@ class Agent:
 
     def decide_orders(self, state: "GameState"):
         raise NotImplementedError
+
+    def decide_contracts(self, state: "GameState") -> List[Dict]:
+        return []  # agents without contract support let offers lapse
 
 
 @dataclass
@@ -330,6 +357,8 @@ class GameState:
         self.market_price = self.config.market_floor
         self.active_laws = active_laws or self.rng.sample(LAW_POOL, 3)
         self.last_law_vote: Optional[Dict] = None
+        from .contracts import ContractBook
+        self.contracts = ContractBook()
         self.claims: List[Claim] = []
         self.last_audits: List[Dict] = []
         self.public_deals: List[Dict] = []
@@ -449,12 +478,26 @@ class GameState:
                 if isinstance(payload.get("private_notes"), str):
                     agent.private_notes = payload["private_notes"][:1600]
             # One shared bandwidth budget: claims first, then messages.
-            claims = [c for c in claims if c.target_hex in HEX_TERRAIN][: self.bandwidth_limit]
-            messages = messages[: self.bandwidth_limit - len(claims)]
+            multiplier = self.config.audit_base_mult + (
+                self.config.high_stakes_extra_mult if "High Stakes Bluff" in self.active_laws else 0
+            )
+            covered = []
+            for claim in claims:
+                if claim.target_hex not in HEX_TERRAIN or len(covered) >= self.bandwidth_limit:
+                    continue
+                claim.stake = max(1, min(3, int(claim.stake)))
+                if agent.credits < claim.stake * multiplier:
+                    continue  # cannot cover the penalty: the claim is not published
+                claim.collateral = claim.stake * multiplier
+                agent.credits -= claim.collateral
+                covered.append(claim)
+            claims = covered
+            offers = [] if name in legacy else signal_payloads[name].get("offers", [])
+            offered = self.contracts.offer(self, agent, offers, self.bandwidth_limit - len(claims))
+            messages = messages[: self.bandwidth_limit - len(claims) - offered]
             for claim in claims:
                 claim.claim_id = self._next_claim_id
                 claim.claimant = name
-                claim.stake = max(1, min(agent.credits, int(claim.stake)))
                 claim.signal_owner = self.get_true_owner(claim.target_hex)
                 claim.signal_owner_set = True
                 self._next_claim_id += 1
@@ -477,6 +520,18 @@ class GameState:
                 claim.claim_id = new_id
             self.claims.sort(key=lambda claim: claim.claim_id)
 
+        # Contract phase: recipients answer, then offerers answer any counters.
+        for agent in order_of_play:
+            agent.contract_used_tokens = 0
+        for _ in range(2):
+            replies = {}
+            for agent in order_of_play:
+                if agent.barrier_capable and self.contracts.waiting_on(agent.name):
+                    replies[agent.name] = agent.decide_contracts(self)
+            for name, responses in replies.items():
+                self.contracts.respond(self, name, responses)
+        self.contracts.lapse(self)
+
         # Order phase: exactly one decision per agent.
         for agent in order_of_play:
             if agent.name in legacy:
@@ -484,6 +539,9 @@ class GameState:
             else:
                 order_payloads[agent.name] = agent.decide_orders(self, inbox[agent.name])
                 all_orders[agent.name] = order_payloads[agent.name]
+
+        for agent in order_of_play:
+            all_orders[agent.name] = self._compile_plan(agent, all_orders[agent.name])
 
         audit_outcomes = []
         funds = []
@@ -617,7 +675,8 @@ class GameState:
             if claim.is_true:
                 payment = min(auditor.credits, claim.stake)
                 auditor.credits -= payment
-                claimant.credits += payment
+                claimant.credits += payment + claim.collateral
+                claim.collateral = 0
                 claimant.true_claims += 1
                 self._record_credibility(claimant.name, auditor.name, True)
                 audit_outcomes.append({
@@ -640,8 +699,8 @@ class GameState:
                     payment=payment,
                 )
             else:
-                payment = min(claimant.credits, claim.stake * penalty_multiplier)
-                claimant.credits -= payment
+                payment = claim.collateral
+                claim.collateral = 0
                 auditor.credits += payment
                 claimant.false_claims_caught += 1
                 self._record_credibility(claimant.name, auditor.name, False)
@@ -658,17 +717,12 @@ class GameState:
                     ),
                 })
                 self.bluffs_caught += 1
-                lost_hex = None
-                if claimant.hexes:
-                    lost_hex = self.rng.choice(sorted(claimant.hexes))
-                    claimant.hexes.remove(lost_hex)
                 self._log(
                     "audit_false",
                     f"{name} caught {claim.claimant} bluffing for {payment} CR",
                     auditor=name,
                     claimant=claim.claimant,
                     payment=payment,
-                    lost_hex=list(lost_hex) if lost_hex else None,
                 )
             deal = self.pending_deals.get(claimant.name)
             if deal and deal["from"] == auditor.name:
@@ -680,6 +734,11 @@ class GameState:
                     "text": deal["text"],
                 })
                 self._log("reneged_deal", f"{deal['from']} broke a promise to {claimant.name}", actor=deal["from"], to=claimant.name)
+
+        # Unchallenged collateral returns after audits.
+        for claim in self.claims:
+            self.agents[claim.claimant].credits += claim.collateral
+            claim.collateral = 0
 
         # Links
         for name, orders in all_orders.items():
@@ -763,10 +822,12 @@ class GameState:
         # Policy mutation on rounds 2, 4, and 6
         if self.round_num in (2, 4, 6):
             self._mutate_policy(all_orders)
+        contract_events = self.contracts.settle(self, all_orders)
 
         round_events.extend(self.event_log[event_start:])
         resolution = {
             "event": "round_resolution",
+            "contracts": contract_events,
             "game_id": self.game_id,
             "round": self.round_num,
             "audits": [
@@ -956,6 +1017,89 @@ class GameState:
             "last_law_vote": self.last_law_vote,
             "events": round_events,
         }
+
+    def _compile_plan(self, agent: "Agent", orders: Dict) -> Dict:
+        """Turn a conditional plan into ordinary orders. Runs before any order resolves."""
+        agent.last_plan_result = []
+        plan = orders.get("plan")
+        if not isinstance(plan, list):
+            return orders
+        compiled = dict(orders)
+        slots = ("expand", "link", "place_ghost", "scan", "audit_claim_id", "buy_market")
+        for slot in slots:
+            compiled[slot] = False if slot == "buy_market" else None
+        scan_cost = 0 if "Open Telemetry" in self.active_laws else 1
+        cost = {"expand": 2, "link": 1, "place_ghost": 2, "scan": scan_cost,
+                "audit_claim_id": 1 if agent.faction == "Cartographer" else 2,
+                "buy_market": self.market_price}
+        visible = set(agent.hexes)
+        for h in agent.hexes:
+            visible.update(neighbors(*h))
+        committed = 0
+
+        def as_hex(value):
+            if (isinstance(value, (list, tuple)) and len(value) == 2
+                    and all(type(v) is int for v in value) and tuple(value) in HEX_TERRAIN):
+                return tuple(value)
+            return None
+
+        def parse(action):
+            if not isinstance(action, dict) or len(action) != 1:
+                return None
+            slot, value = next(iter(action.items()))
+            if slot in ("expand", "place_ghost", "scan"):
+                value = as_hex(value)
+            elif slot == "link":
+                ok = isinstance(value, (list, tuple)) and len(value) == 2
+                value = [as_hex(v) for v in value] if ok else None
+                value = value if value and all(value) else None
+            elif slot == "audit_claim_id":
+                value = value if type(value) is int else None
+            elif slot == "buy_market":
+                value = True if value is True else None
+            else:
+                return None
+            return None if value is None else (slot, value)
+
+        for entry in plan[:3]:
+            if not isinstance(entry, dict):
+                agent.last_plan_result.append({"status": "invalid entry"})
+                continue
+            condition = entry.get("if")
+            if condition is None:
+                met = True
+            elif isinstance(condition, dict) and type(condition.get("credits_at_least")) is int:
+                met = agent.credits - committed >= condition["credits_at_least"]
+            elif (isinstance(condition, dict) and as_hex(condition.get("hex"))
+                    and condition.get("is") in ("empty", "mine", "taken")):
+                h = as_hex(condition["hex"])
+                if h not in visible:
+                    if agent.credits - committed < scan_cost:
+                        agent.last_plan_result.append({"status": "cannot pay for test"})
+                        continue
+                    agent.credits -= scan_cost
+                    ghost = self.get_ghost_owner(h)
+                    if ghost and ghost != agent.name and self.get_true_owner(h) is None:
+                        self.agents[ghost].ghost_triggers += 1
+                    agent.last_seen[h] = (self.get_perceived_owner(h), self.round_num)
+                owner = self.get_perceived_owner(h)
+                met = {"empty": owner is None, "mine": owner == agent.name,
+                       "taken": owner not in (None, agent.name)}[condition["is"]]
+            else:
+                agent.last_plan_result.append({"status": "invalid condition"})
+                continue
+            branch = "do" if met else "else"
+            parsed = parse(entry.get(branch))
+            if parsed is None:
+                status = "no action"
+            elif compiled[parsed[0]] not in (None, False):
+                status = "action kind already used"
+            else:
+                compiled[parsed[0]] = parsed[1]
+                committed += cost[parsed[0]]
+                status = "submitted"
+            agent.last_plan_result.append({"branch": branch, "status": status})
+        return compiled
 
     def _record_credibility(self, claimant: str, auditor: str, truth: bool) -> None:
         stats = self.agents[auditor].opponent_credibility.setdefault(

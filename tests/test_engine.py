@@ -1,3 +1,4 @@
+import json
 import unittest
 
 from signal_noise.agents import LLMAgent, validate_payload
@@ -444,6 +445,92 @@ class EngineTests(unittest.TestCase):
         self.assertEqual([row.config.market_decay_no_buy for row in frontier], [0, 2])
         self.assertEqual(rows[1].dominated_by_count, 2)
         self.assertFalse(rows[1].is_pareto)
+
+
+class ContractTests(unittest.TestCase):
+    def play(self, ai2_vote, counter=False, rounds=6):
+        def reply(prompt, raw):
+            o = json.loads(raw)
+            me, rnd, phase = o["self"]["name"], o["round"], o["phase"]
+            if phase == "signal":
+                offers = [{"to": "AI_2", "cr": 3,
+                           "requires": {"type": "vote", "add": "Open Telemetry", "round": 4},
+                           "promise": {"type": "no_expand", "hex": [1, 0], "until": 6}}]
+                return json.dumps({"claims": [], "offers": offers if me == "AI_1" and rnd == 3 else []})
+            if phase == "contracts":
+                offer = o["contracts"]["awaiting_your_reply"][0]
+                if counter and me == "AI_2":
+                    terms = {k: offer[k] for k in ("requires", "promise")}
+                    return json.dumps({"responses": [{"id": offer["id"], "response": "counter",
+                                                      "counter": {"cr": 4, **terms}}]})
+                return json.dumps({"responses": [{"id": offer["id"], "response": "accept"}]})
+            orders = {}
+            if me == "AI_2" and rnd == 4 and ai2_vote:
+                orders["vote"] = {"add": "Open Telemetry", "drop": "Edge Economy", "cr": 1}
+            return json.dumps({"claims": [], "orders": orders})
+        game = GameState(seed=1, active_laws=["Edge Economy", "Anonymous Claims", "High Stakes Bluff"],
+                         agent_factory=lambda n, f: LLMAgent(name=n, faction=f, transport_fn=reply))
+        for _ in range(rounds):
+            game.run_round()
+        return game
+
+    def credits(self, game):
+        return game.agents["AI_1"].credits, game.agents["AI_2"].credits
+
+    def test_kept_vote_is_paid_and_promise_recorded(self):
+        game = self.play(ai2_vote=True)
+        self.assertEqual(self.credits(game), (8 + 6 - 3, 8 + 6 - 1 + 3))
+        self.assertEqual(game.contracts.record, {"AI_2": {"kept": 1, "broken": 0},
+                                                 "AI_1": {"kept": 1, "broken": 0}})
+
+    def test_broken_vote_refunds_escrow(self):
+        game = self.play(ai2_vote=False)
+        self.assertEqual(self.credits(game), (14, 14))
+        self.assertEqual(game.contracts.record["AI_2"]["broken"], 1)
+
+    def test_counteroffer_changes_price(self):
+        self.assertEqual(self.credits(self.play(ai2_vote=True, counter=True)), (10, 17))
+
+    def test_offer_is_private_to_its_parties(self):
+        game = self.play(ai2_vote=True, rounds=3)
+        self.assertEqual(game.contracts.view("AI_3")["active"], [])
+        self.assertEqual(len(game.contracts.view("AI_2")["active"]), 1)
+
+
+class ConditionalOrderTests(unittest.TestCase):
+    def setUp(self):
+        self.game = GameState(seed=1, active_laws=["Edge Economy", "Anonymous Claims", "High Stakes Bluff"])
+        self.a = self.game.agents["AI_1"]  # owns (-2, 0)
+
+    def run_plan(self, plan):
+        return self.game._compile_plan(self.a, {"plan": plan})
+
+    def test_else_branch_fires(self):
+        self.game.agents["AI_2"].hexes.add((-1, 0))
+        out = self.run_plan([{"if": {"hex": [-1, 0], "is": "empty"},
+                              "do": {"expand": [-1, 0]}, "else": {"scan": [0, 0]}}])
+        self.assertIsNone(out["expand"])
+        self.assertEqual(out["scan"], (0, 0))
+
+    def test_hidden_test_costs_a_scan_and_visible_is_free(self):
+        self.run_plan([{"if": {"hex": [-1, 0], "is": "empty"}, "do": None}])
+        self.assertEqual(self.a.credits, 8)
+        self.run_plan([{"if": {"hex": [2, -1], "is": "empty"}, "do": None}])
+        self.assertEqual(self.a.credits, 7)
+
+    def test_condition_cannot_see_through_a_ghost(self):
+        self.game.agents["AI_3"].ghost_hexes.add((-1, 0))
+        out = self.run_plan([{"if": {"hex": [-1, 0], "is": "empty"}, "do": {"expand": [-1, 0]}}])
+        self.assertIsNone(out["expand"])
+
+    def test_credit_condition_counts_earlier_entries(self):
+        out = self.run_plan([{"do": {"expand": [-1, 0]}},
+                             {"if": {"credits_at_least": 7}, "do": {"buy_market": True}}])
+        self.assertFalse(out["buy_market"])
+
+    def test_limit_and_bad_input(self):
+        out = self.run_plan([5, {"if": "x"}, {"do": {"expand": "x"}}, {"do": {"buy_market": True}}])
+        self.assertFalse(out["buy_market"])
 
 
 if __name__ == "__main__":
