@@ -1,3 +1,4 @@
+import hashlib
 import random
 from dataclasses import dataclass, field
 from typing import Dict, Iterable, List, Optional, Set, Tuple
@@ -39,6 +40,38 @@ LAW_POOL = [
 FACTIONS = ["Cartographer", "Broker", "Saboteur", "Architect"]
 TERRAIN_POINTS = {"Relay": 2, "Vault": 4, "Market": 1, "Void": 0}
 HEX_DIRECTIONS = [(1, 0), (1, -1), (0, -1), (-1, 0), (-1, 1), (0, 1)]
+
+RULEBOOK = {
+    "version": "0.2.1",
+    "length": "8 rounds, highest score wins",
+    "phases": "signal (claims and messages, hidden until all submit), then sealed orders",
+    "bandwidth": "claims plus messages share 3 per round, 1 under Protocol Freeze",
+    "income": "max(1, owned hexes // 2) per round, +1 per link with an owned end",
+    "expand": "2 CR, adjacent hex; two or more players on one hex all bounce; uncontested capture takes ownership",
+    "link": "1 CR between two adjacent owned hexes",
+    "ghost": "Saboteur only, 2 CR, fake ownership of an unowned adjacent hex",
+    "scan": "1 CR, 0 under Open Telemetry, which also shares the result",
+    "audit": "2 CR, Cartographer 1. True claim: auditor pays the stake. False: claimant pays stake x 2 (x 3 under High Stakes Bluff) and loses a random hex. Claims are judged as of the signal phase",
+    "market": "pay the price, receive 3 CR. Price rises 1 per purchase, falls 1 if none, floor 2",
+    "fund": "give any whole number of CR to another player",
+    "law_vote": "rounds 2, 4, 6: vote {add, drop, cr}; CR weights the vote",
+    "messages": "kind non_aggression (with target_hex) or no_audit last this round and next; vote lasts this round",
+    "laws": {
+        "Anti-Monopoly": "1 CR upkeep per hex above 5",
+        "Open Telemetry": "scans cost 0 and are shared",
+        "High Stakes Bluff": "false-claim penalty x 3; true audited claims score 4",
+        "Edge Economy": "a Vault scores only if next to a Market",
+        "Protocol Freeze": "bandwidth 1",
+        "Anonymous Claims": "claimants hidden until audited",
+    },
+    "score": "Relay 2, Vault 4, Market 1; +2 per true audited claim; -3 per caught false claim",
+    "faction_bonus": {
+        "Cartographer": "3 per true audited claim",
+        "Broker": "4 per purchase by anyone while price is above 3",
+        "Saboteur": "3 per opponent triggering your ghost, +4 if never caught",
+        "Architect": "6 if holding 4 or more hexes, else 2",
+    },
+}
 
 
 @dataclass(frozen=True)
@@ -208,7 +241,7 @@ class Agent:
             ),
             "last_law_vote": state.last_law_vote,
             "phase": phase,
-            "rules": "Signal claims/messages first. Then receive all claims and own mail. Submit sealed orders.",
+            "rules": RULEBOOK,
             "last_round_audits": list(state.last_audits),
             "public_deals": list(state.public_deals),
             "inbox": list(inbox or []),
@@ -389,124 +422,89 @@ class GameState:
         inbox: Dict[str, List[Dict]] = {name: [] for name in self.agents}
         all_messages: List[Dict] = []
 
-        # Two-phase barrier: every signal call completes before any order call begins.
-        for agent in self.agents.values():
-            if getattr(agent, "barrier_capable", False):
-                signal_payload = agent.decide_signal(self)
-                signal_payloads[agent.name] = signal_payload
-                for claim in signal_payload.get("claims", []):
-                    claim.signal_owner = self.get_true_owner(claim.target_hex)
-                    claim.signal_owner_set = True
-                    claim.claim_id = self._next_claim_id
-                    claim.claimant = agent.name
-                    self._next_claim_id += 1
-                    self.claims.append(claim)
-                    self.total_claims += 1
-                if "Anonymous Claims" in self.active_laws:
-                    claim_ids = [claim.claim_id for claim in self.claims]
-                    self.rng.shuffle(claim_ids)
-                    for claim, shuffled_id in zip(self.claims, claim_ids):
-                        claim.claim_id = shuffled_id
-                for message in signal_payload.get("messages", []):
-                    message["from"] = agent.name
-                    message["msg_id"] = message.get(
-                        "msg_id",
-                        f"d_{self.round_num}_{agent.name}_{len(all_messages)}",
-                    )
-                    message["expires_round"] = (
-                        self.round_num
-                        if message.get("kind") == "vote"
-                        else self.round_num + 1
-                    )
-                    all_messages.append(message)
-                    if message.get("to") in inbox:
-                        inbox[message["to"]].append(message)
-                if isinstance(signal_payload.get("private_notes"), str):
-                    agent.private_notes = signal_payload["private_notes"][:1600]
-                self.diplomacy_tracker.ingest_turn_decision({
-                    "agent": agent.name,
-                    "round": self.round_num,
-                    "orders": {},
-                    "diplomacy": signal_payload.get("messages", []),
-                })
+        # Signal phase: collect everything before anything is published.
+        order_of_play = list(self.agents.values())
+        legacy: Dict[str, Tuple] = {}
+        for agent in order_of_play:
+            if agent.barrier_capable:
+                signal_payloads[agent.name] = agent.decide_signal(self)
+            else:
+                # Single-call agents decide once, without seeing this round's claims.
+                claims, orders = agent.decide_turn(self)
+                legacy[agent.name] = (claims, orders)
 
-        for agent in self.agents.values():
-            if agent.name in signal_payloads:
-                order_payload = agent.decide_orders(self, inbox[agent.name])
-                order_payloads[agent.name] = order_payload
-                all_orders[agent.name] = order_payload
-
-        # Compatibility mode: non-barrier agents use the legacy one-call path.
-        for agent in self.agents.values():
-            if not getattr(agent, "barrier_capable", False):
-                new_claims, orders = agent.decide_turn(self)
-                for claim in new_claims:
-                    claim.claim_id = self._next_claim_id
-                    claim.claimant = agent.name
-                    claim.signal_owner = self.get_true_owner(claim.target_hex)
-                    claim.signal_owner_set = True
-                    self._next_claim_id += 1
-                    self.claims.append(claim)
-                    self.total_claims += 1
-                all_orders[agent.name] = orders
-
-        # Existing resolution below consumes all_orders.
         turn_logs = {}
-        audit_outcomes = []
-        funds = []
-        turn_decisions = []
-        for agent in self.agents.values():
-            claims, orders = agent.decide_turn(self)
-            message = agent.pending_message
-            message_used_bw = 0
-            if isinstance(message, dict) and isinstance(message.get("text"), str):
-                text = message["text"].strip()[:280]
-                if text:
-                    recipient = message.get("to")
-                    public = recipient is None or recipient == "broadcast"
-                    entry = {
-                        "round": self.round_num,
-                        "from": agent.name,
-                        "to": recipient if not public else "broadcast",
-                        "text": text,
-                        "public": public,
-                    }
-                    (self.public_messages if public else self.directed_messages).append(entry)
-                    message_used_bw = 1
-                    if "won't audit" in text.lower() and "claim" in text.lower():
-                        self.pending_deals[recipient or "broadcast"] = {
-                            "round": self.round_num,
-                            "from": agent.name,
-                            "to": recipient,
-                            "text": text,
-                        }
-                    agent.pending_message = None
-            diplomacy = list(agent.pending_diplomacy)[:1]
-            agent.pending_diplomacy = []
-            if diplomacy:
-                message_used_bw = 1
-            turn_logs[agent.name] = {
-                "agent": agent,
-                "claims": claims,
-                "orders": orders,
-                "message_used": message_used_bw,
-            }
-            claim_limit = max(0, agent.bandwidth - message_used_bw)
-            for claim in claims[:claim_limit]:
-                if claim.target_hex not in HEX_TERRAIN:
-                    continue
-                stake = max(1, min(agent.credits, int(claim.stake)))
+        sent: Dict[str, List[Dict]] = {}
+        for agent in order_of_play:
+            name = agent.name
+            if name in legacy:
+                claims = legacy[name][0]
+                messages = list(agent.pending_diplomacy)
+                agent.pending_diplomacy = []
+                agent.pending_message = None
+            else:
+                payload = signal_payloads[name]
+                claims = payload.get("claims", [])
+                messages = payload.get("messages", [])
+                if isinstance(payload.get("private_notes"), str):
+                    agent.private_notes = payload["private_notes"][:1600]
+            # One shared bandwidth budget: claims first, then messages.
+            claims = [c for c in claims if c.target_hex in HEX_TERRAIN][: self.bandwidth_limit]
+            messages = messages[: self.bandwidth_limit - len(claims)]
+            for claim in claims:
                 claim.claim_id = self._next_claim_id
-                claim.claimant = agent.name
-                claim.stake = stake
+                claim.claimant = name
+                claim.stake = max(1, min(agent.credits, int(claim.stake)))
+                claim.signal_owner = self.get_true_owner(claim.target_hex)
+                claim.signal_owner_set = True
                 self._next_claim_id += 1
                 self.claims.append(claim)
                 self.total_claims += 1
-            turn_decisions.append({
+            for index, message in enumerate(messages):
+                message["from"] = name
+                message["msg_id"] = f"d_{self.round_num}_{name}_{index}"
+                message["expires_round"] = self.round_num + (0 if message.get("kind") == "vote" else 1)
+                if message.get("to") in inbox:
+                    inbox[message["to"]].append(message)
+            sent[name] = messages
+            turn_logs[name] = {"agent": agent, "claims": claims, "message_used": len(messages)}
+
+        # Shuffle ids once all claims are in, so they do not reveal authorship.
+        if "Anonymous Claims" in self.active_laws:
+            ids = [claim.claim_id for claim in self.claims]
+            self.rng.shuffle(ids)
+            for claim, new_id in zip(self.claims, ids):
+                claim.claim_id = new_id
+            self.claims.sort(key=lambda claim: claim.claim_id)
+
+        # Order phase: exactly one decision per agent.
+        for agent in order_of_play:
+            if agent.name in legacy:
+                all_orders[agent.name] = legacy[agent.name][1]
+            else:
+                order_payloads[agent.name] = agent.decide_orders(self, inbox[agent.name])
+                all_orders[agent.name] = order_payloads[agent.name]
+
+        audit_outcomes = []
+        funds = []
+        turn_decisions = []
+        for agent in order_of_play:
+            name = agent.name
+            claims = turn_logs[name]["claims"]
+            turn_logs[name]["orders"] = all_orders[name]
+            breakdown = agent.order_token_breakdown if agent.barrier_capable else agent.token_breakdown
+            parts = [agent.signal_token_breakdown, breakdown]
+
+            def total(field_name):
+                values = [getattr(x, field_name) for x in parts if x is not None]
+                values = [v for v in values if v is not None]
+                return sum(values) if values else None
+
+            decision = {
                 "event": "turn_decision",
                 "game_id": self.game_id,
                 "round": self.round_num,
-                "agent": agent.name,
+                "agent": name,
                 "faction": agent.faction,
                 "model_id": agent.model_id,
                 "obs_hash": agent.obs_hash,
@@ -514,39 +512,26 @@ class GameState:
                     "budget_tokens": agent.token_budget,
                     "used_tokens": agent.used_tokens,
                     "usage_reported": agent.usage_reported,
-                    "prompt_token_count": (
-                        agent.token_breakdown.prompt_token_count
-                        if agent.token_breakdown else None
-                    ),
-                    "candidates_token_count": (
-                        agent.token_breakdown.candidates_token_count
-                        if agent.token_breakdown else None
-                    ),
-                    "thoughts_token_count": (
-                        agent.token_breakdown.thoughts_token_count
-                        if agent.token_breakdown else None
-                    ),
+                    "prompt_token_count": total("prompt_token_count"),
+                    "candidates_token_count": total("candidates_token_count"),
+                    "thoughts_token_count": total("thoughts_token_count"),
                     "retries_used": agent.signal_retries_used + agent.retries_used,
-                    "timed_out": agent.signal_timed_out or agent.order_timed_out,
+                    "timed_out": agent.signal_timed_out or agent.order_timed_out or agent.timed_out,
                 },
                 "schema_valid": agent.schema_valid,
-                "raw_json": agent.raw_json,
-                "bandwidth": {"limit": agent.bandwidth, "used": len(claims) + message_used_bw},
-                "diplomacy": diplomacy,
+                "raw_json": agent.order_raw_json or agent.raw_json,
+                "bandwidth": {"limit": self.bandwidth_limit, "used": len(claims) + len(sent[name])},
+                "diplomacy": sent[name],
                 "claims": [
-                    {
-                        "claim_id": claim.claim_id,
-                        "target_hex": list(claim.target_hex),
-                        "claimed_owner": claim.claimed_owner,
-                        "stake": claim.stake,
-                    }
-                    for claim in claims
+                    {"claim_id": c.claim_id, "target_hex": list(c.target_hex),
+                     "claimed_owner": c.claimed_owner, "stake": c.stake}
+                    for c in claims
                 ],
-                "orders": orders,
-                "private_notes_hash": __import__("hashlib").sha256(agent.private_notes.encode("utf-8")).hexdigest()[:12],
-            })
-            self.diplomacy_tracker.ingest_turn_decision(turn_decisions[-1])
-            all_orders[agent.name] = orders
+                "orders": all_orders[name],
+                "private_notes_hash": hashlib.sha256(agent.private_notes.encode("utf-8")).hexdigest()[:12],
+            }
+            turn_decisions.append(decision)
+            self.diplomacy_tracker.ingest_turn_decision(decision)
 
         # Ghost placement
         for name, orders in all_orders.items():
@@ -558,6 +543,7 @@ class GameState:
                 and agent.credits >= 2
                 and self.get_true_owner(target) is None
                 and target not in self.all_ghost_hexes()
+                and any(target in neighbors(*h) for h in agent.hexes)
             ):
                 agent.credits -= 2
                 agent.ghost_hexes.add(target)
@@ -584,7 +570,7 @@ class GameState:
             if target in HEX_TERRAIN and agent.credits >= scan_cost:
                 agent.credits -= scan_cost
                 ghost_owner = self.get_ghost_owner(target)
-                if ghost_owner and self.get_true_owner(target) is None:
+                if ghost_owner and ghost_owner != name and self.get_true_owner(target) is None:
                     self.agents[ghost_owner].ghost_triggers += 1
                     agent.last_seen[target] = (ghost_owner, self.round_num)
                     self._log("scan", f"{name} triggered a ghost at {target}", actor=name, hex=list(target), perceived_owner=ghost_owner)
@@ -720,14 +706,20 @@ class GameState:
         targets: Dict[Hex, List[str]] = {}
         for name, orders in all_orders.items():
             target = orders.get("expand")
-            if target in HEX_TERRAIN and self.agents[name].credits >= 2:
+            if (
+                target in HEX_TERRAIN
+                and self.agents[name].credits >= 2
+                and target not in self.agents[name].hexes
+                and any(target in neighbors(*h) for h in self.agents[name].hexes)
+            ):
                 targets.setdefault(target, []).append(name)
 
         for h, names in targets.items():
             ghost_owner = self.get_ghost_owner(h)
             if ghost_owner and self.get_true_owner(h) is None:
                 self.agents[ghost_owner].ghost_hexes.discard(h)
-                self.agents[ghost_owner].ghost_triggers += 1
+                if ghost_owner not in names:
+                    self.agents[ghost_owner].ghost_triggers += 1
                 self._log("ghost_pop", f"Expansion onto {h} broke {ghost_owner}'s ghost", actor=ghost_owner, hex=list(h))
 
             if len(names) == 1:

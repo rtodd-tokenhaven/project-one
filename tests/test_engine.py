@@ -188,6 +188,7 @@ class EngineTests(unittest.TestCase):
 
         game = GameState(
             seed=17,
+            active_laws=["Open Telemetry", "High Stakes Bluff", "Edge Economy"],
             agent_factory=lambda name, faction: BarrierAgent(name, faction),
         )
         game.run_round()
@@ -399,7 +400,10 @@ class EngineTests(unittest.TestCase):
         game.run_round()
         claim_ids = [claim.claim_id for claim in game.claims]
         self.assertEqual(set(claim_ids), {0, 1, 2, 3})
-        self.assertNotEqual(claim_ids, [0, 1, 2, 3])
+        self.assertNotEqual(
+            [claim.claimant for claim in game.claims],
+            ["AI_1", "AI_2", "AI_3", "AI_4"],
+        )
 
     def test_pareto_frontier_uses_exact_four_objective_dominance(self):
         from signal_noise.engine import BalanceConfig
