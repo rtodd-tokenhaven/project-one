@@ -42,7 +42,23 @@ TERRAIN_POINTS = {"Relay": 2, "Vault": 4, "Market": 1, "Void": 0}
 HEX_DIRECTIONS = [(1, 0), (1, -1), (0, -1), (-1, 0), (-1, 1), (0, 1)]
 
 RULEBOOK = {
-    "version": "0.5.0",
+    "version": "0.7.0",
+    "predictions": (
+        "In signal, up to 2 free: {type: owns, player, hex, round} | {type: law_active, law, round} | "
+        "{type: buys, player, round} | {type: breaks, player, round}, each with confidence 0.05-0.95. "
+        "Points = 4 x ((baseline - outcome)^2 - (confidence - outcome)^2). Baselines, fixed when made: "
+        "owns 0.9 if true now else 0.1; law_active 0.8 if active now else 0.2; buys 0.35; breaks 0.1. "
+        "Not about yourself; void if you contract with the subject, or for a law in a vote you take part in. "
+        "Results are revealed at match end."
+    ),
+    "true_claims": "at match end, +1 per round for a true unaudited claim naming another player as owner, once per hex and owner",
+    "fortify": "2 CR on an owned hex, max level 2; capturing it costs 2 + 2 x level. Also usable in plans",
+    "triangulate": "Cartographer only, 2 CR: certified true owner and any ghost on a hex you have observed. Also usable in plans",
+    "trade": (
+        "Contract requires can also be {type: report, hex, until: this round}: you receive an engine-written report "
+        "(certified if the seller triangulated it this round); or {type: bandwidth, until: this round}: "
+        "the seller gives you 1 bandwidth next round."
+    ),
     "contracts": (
         "In signal, offers: [{to, cr, requires, promise}]; each uses 1 bandwidth and locks cr. "
         "requires is what the recipient must do to be paid; promise (optional) is your own nonbinding commitment. "
@@ -76,16 +92,16 @@ RULEBOOK = {
         "Anti-Monopoly": "1 CR upkeep per hex above 5",
         "Open Telemetry": "scans cost 0 and are shared",
         "High Stakes Bluff": "false-claim penalty x 3; true audited claims score 4",
-        "Edge Economy": "a Vault scores only if next to a Market",
+        "Edge Economy": "a Vault scores only if next to a Market you own",
         "Protocol Freeze": "bandwidth 1",
         "Anonymous Claims": "claimants hidden until audited",
     },
     "score": "Relay 2, Vault 4, Market 1; +2 per true audited claim; -3 per caught false claim",
     "faction_bonus": {
         "Cartographer": "3 per true audited claim",
-        "Broker": "4 per purchase by anyone while price is above 3",
+        "Broker": "3 per different player who paid you at least 2 CR through a kept contract, max 9",
         "Saboteur": "3 per opponent triggering your ghost, +4 if never caught",
-        "Architect": "6 if holding 4 or more hexes, else 2",
+        "Architect": "1 per law per round that stays active, for laws you voted in with at least one other voter",
     },
 }
 
@@ -130,6 +146,8 @@ class Claim:
     signal_owner: Optional[str] = None
     signal_owner_set: bool = False
     collateral: int = 0
+    confidence: float = 0.5
+    is_lie: bool = False
 
 
 @dataclass
@@ -142,9 +160,14 @@ class Agent:
     ghost_hexes: Set[Hex] = field(default_factory=set)
     edges: Set[frozenset] = field(default_factory=set)
     true_claims: int = 0
+    accurate_claims: int = 0
+    false_claims_published: int = 0
     false_claims_caught: int = 0
+    wrong_claims: int = 0
     overpay_forced: int = 0
     ghost_triggers: int = 0
+    ghosts_planted: int = 0
+    market_purchases: int = 0
     last_seen: Dict[Hex, Tuple[Optional[str], int]] = field(default_factory=dict)
     private_notes: str = ""
     opponent_credibility: Dict[str, Dict[str, int]] = field(default_factory=dict)
@@ -174,7 +197,14 @@ class Agent:
     obs_hash: str = ""
     barrier_capable: bool = False
     last_plan_result: List[Dict] = field(default_factory=list)
+    order_rejections: List[str] = field(default_factory=list)
     contract_used_tokens: int = 0
+    forts: Dict[Hex, int] = field(default_factory=dict)
+    reports: List[Dict] = field(default_factory=list)
+    bandwidth_bonus: int = 0
+    clients: Set[str] = field(default_factory=set)
+    sponsored_laws: Set[str] = field(default_factory=set)
+    governance_points: int = 0
 
     def build_observation(
         self,
@@ -182,7 +212,7 @@ class Agent:
         phase: str = "combined",
         inbox: Optional[List[Dict]] = None,
     ) -> Dict:
-        bandwidth_limit = state.bandwidth_limit
+        bandwidth_limit = max(0, state.bandwidth_limit + self.bandwidth_bonus)
         visible = set(self.hexes)
         for h in list(self.hexes):
             visible.update(neighbors(*h))
@@ -198,6 +228,7 @@ class Agent:
                     "terrain": terrain,
                     "owner": perceived,
                     "age": 0,
+                    "fortification": state.fort_level(h),
                 })
             elif h in self.last_seen:
                 previous_owner, seen_round = self.last_seen[h]
@@ -263,7 +294,10 @@ class Agent:
             "rules": RULEBOOK,
             "last_plan_result": list(self.last_plan_result),
             "contracts": state.contracts.view(self.name),
+            "reports": list(self.reports),
+            "open_predictions": state.predictions.mine(self.name),
             "last_round_audits": list(state.last_audits),
+            "round_digest": dict(state.last_round_digest),
             "public_deals": [
                 deal for deal in state.public_deals
                 if deal.get("broken") or self.name in (deal.get("from"), deal.get("to"))
@@ -326,6 +360,7 @@ class GameMetrics:
     price_history: List[int] = field(default_factory=list)
     price_deltas: List[int] = field(default_factory=list)
     ghost_triggers_by_faction: Dict[str, int] = field(default_factory=dict)
+    components: Dict[str, Dict[str, int]] = field(default_factory=dict)
 
 
 class GameState:
@@ -359,8 +394,13 @@ class GameState:
         self.last_law_vote: Optional[Dict] = None
         from .contracts import ContractBook
         self.contracts = ContractBook()
+        from .predictions import PredictionBook
+        self.predictions = PredictionBook()
+        self.claim_history: List[Tuple] = []
         self.claims: List[Claim] = []
         self.last_audits: List[Dict] = []
+        self.last_round_digest: Dict = {}
+        self.order_rejections: Dict[str, List[str]] = {}
         self.public_deals: List[Dict] = []
         self.event_log: List[Dict] = []
         self.public_messages: List[Dict] = []
@@ -436,7 +476,7 @@ class GameState:
         self.claims = []
 
         for agent in self.agents.values():
-            agent.bandwidth = self.bandwidth_limit
+            agent.bandwidth = max(0, self.bandwidth_limit + agent.bandwidth_bonus)
             agent.credits += max(1, len(agent.hexes) // 2)
             for edge in agent.edges:
                 if any(self.get_true_owner(h) == agent.name for h in edge):
@@ -483,7 +523,7 @@ class GameState:
             )
             covered = []
             for claim in claims:
-                if claim.target_hex not in HEX_TERRAIN or len(covered) >= self.bandwidth_limit:
+                if claim.target_hex not in HEX_TERRAIN or len(covered) >= agent.bandwidth:
                     continue
                 claim.stake = max(1, min(3, int(claim.stake)))
                 if agent.credits < claim.stake * multiplier:
@@ -493,13 +533,17 @@ class GameState:
                 covered.append(claim)
             claims = covered
             offers = [] if name in legacy else signal_payloads[name].get("offers", [])
-            offered = self.contracts.offer(self, agent, offers, self.bandwidth_limit - len(claims))
-            messages = messages[: self.bandwidth_limit - len(claims) - offered]
+            offered = self.contracts.offer(self, agent, offers, agent.bandwidth - len(claims))
+            messages = messages[: max(0, agent.bandwidth - len(claims) - offered)]
             for claim in claims:
                 claim.claim_id = self._next_claim_id
                 claim.claimant = name
                 claim.signal_owner = self.get_true_owner(claim.target_hex)
                 claim.signal_owner_set = True
+                if claim.claimed_owner == claim.signal_owner:
+                    agent.accurate_claims += 1
+                else:
+                    agent.false_claims_published += 1
                 self._next_claim_id += 1
                 self.claims.append(claim)
                 self.total_claims += 1
@@ -519,6 +563,10 @@ class GameState:
             for claim, new_id in zip(self.claims, ids):
                 claim.claim_id = new_id
             self.claims.sort(key=lambda claim: claim.claim_id)
+
+        for agent in order_of_play:
+            if agent.name not in legacy:
+                self.predictions.add(self, agent.name, signal_payloads[agent.name].get("predictions", []))
 
         # Contract phase: recipients answer, then offerers answer any counters.
         for agent in order_of_play:
@@ -542,6 +590,8 @@ class GameState:
 
         for agent in order_of_play:
             all_orders[agent.name] = self._compile_plan(agent, all_orders[agent.name])
+            agent.order_rejections = self._validate_orders(agent, all_orders[agent.name])
+            self.order_rejections[agent.name] = list(agent.order_rejections)
 
         audit_outcomes = []
         funds = []
@@ -578,7 +628,7 @@ class GameState:
                 },
                 "schema_valid": agent.schema_valid,
                 "raw_json": agent.order_raw_json or agent.raw_json,
-                "bandwidth": {"limit": self.bandwidth_limit, "used": len(claims) + len(sent[name])},
+                "bandwidth": {"limit": agent.bandwidth, "used": len(claims) + len(sent[name])},
                 "diplomacy": sent[name],
                 "claims": [
                     {"claim_id": c.claim_id, "target_hex": list(c.target_hex),
@@ -605,6 +655,7 @@ class GameState:
             ):
                 agent.credits -= 2
                 agent.ghost_hexes.add(target)
+                agent.ghosts_planted += 1
                 self._log("ghost", f"{name} planted a ghost on {target}", actor=name, hex=list(target))
 
         # Credit funding for coalition and kingmaking analysis
@@ -671,11 +722,15 @@ class GameState:
                 if claim.signal_owner_set
                 else claim.claimed_owner == true_owner
             )
+            claim.is_lie = (
+                not claim.is_true
+                and claim.confidence >= 0.5
+            )
 
             if claim.is_true:
                 payment = min(auditor.credits, claim.stake)
                 auditor.credits -= payment
-                claimant.credits += payment + claim.collateral
+                claimant.credits += payment + claim.collateral + claim.stake
                 claim.collateral = 0
                 claimant.true_claims += 1
                 self._record_credibility(claimant.name, auditor.name, True)
@@ -699,10 +754,17 @@ class GameState:
                     payment=payment,
                 )
             else:
-                payment = claim.collateral
+                collateral = claim.collateral
+                if claim.is_lie:
+                    payment = collateral
+                    auditor.credits += payment
+                    claimant.false_claims_caught += 1
+                else:
+                    payment = collateral // 2
+                    auditor.credits += payment
+                    claimant.credits += collateral - payment
+                    claimant.wrong_claims += 1
                 claim.collateral = 0
-                auditor.credits += payment
-                claimant.false_claims_caught += 1
                 self._record_credibility(claimant.name, auditor.name, False)
                 audit_outcomes.append({
                     "claimant": claim.claimant,
@@ -716,10 +778,11 @@ class GameState:
                         and claim.claimant != auditor.name
                     ),
                 })
-                self.bluffs_caught += 1
+                if claim.is_lie:
+                    self.bluffs_caught += 1
                 self._log(
                     "audit_false",
-                    f"{name} caught {claim.claimant} bluffing for {payment} CR",
+                    f"{name} caught {claim.claimant} {'lying' if claim.is_lie else 'wrong'} for {payment} CR",
                     auditor=name,
                     claimant=claim.claimant,
                     payment=payment,
@@ -761,6 +824,19 @@ class GameState:
                         agent.edges.add(key)
                         self._log("link", f"{name} linked {a} to {b}", actor=name, edge=[list(a), list(b)])
 
+        # Fortification and triangulation
+        for name, orders in all_orders.items():
+            agent = self.agents[name]
+            h = orders.get("fortify")
+            if h in agent.hexes and agent.credits >= 2 and agent.forts.get(h, 0) < 2:
+                agent.credits -= 2
+                agent.forts[h] = agent.forts.get(h, 0) + 1
+            h = orders.get("triangulate")
+            seen = set(agent.last_seen) | set(agent.hexes) | {n for x in agent.hexes for n in neighbors(*x)}
+            if agent.faction == "Cartographer" and h in seen and agent.credits >= 2:
+                agent.credits -= 2
+                agent.reports.append(self.certified(h))
+
         # Expansions and conflicts
         targets: Dict[Hex, List[str]] = {}
         for name, orders in all_orders.items():
@@ -784,11 +860,15 @@ class GameState:
             if len(names) == 1:
                 agent = self.agents[names[0]]
                 previous_owner = self.get_true_owner(h)
+                price = 2 + 2 * self.fort_level(h)
+                if agent.credits < price:
+                    continue
                 if previous_owner and previous_owner != agent.name:
+                    self.agents[previous_owner].forts.pop(h, None)
                     self.agents[previous_owner].hexes.discard(h)
                     self._log("capture", f"{agent.name} captured {h} from {previous_owner}", actor=agent.name, hex=list(h), previous_owner=previous_owner)
                 agent.hexes.add(h)
-                agent.credits -= 2
+                agent.credits -= price
             else:
                 self._log("bounce", f"{names} collided on {h}", hex=list(h), players=names)
 
@@ -799,6 +879,7 @@ class GameState:
             if orders.get("buy_market") and agent.credits >= self.market_price:
                 agent.credits -= self.market_price
                 agent.credits += 3
+                agent.market_purchases += 1
                 units_bought += 1
                 if self.market_price > 3:
                     for candidate in self.agents.values():
@@ -822,7 +903,17 @@ class GameState:
         # Policy mutation on rounds 2, 4, and 6
         if self.round_num in (2, 4, 6):
             self._mutate_policy(all_orders)
+        # Bandwidth traded this round applies to the next one only.
+        for agent in self.agents.values():
+            agent.bandwidth_bonus = 0
+        self.predictions.resolve(self, all_orders)
         contract_events = self.contracts.settle(self, all_orders)
+        self.predictions.score_due(self, all_orders)
+        self.claim_history.extend((self.round_num, claim) for claim in self.claims)
+        for agent in self.agents.values():
+            if agent.faction == "Architect":
+                agent.sponsored_laws &= set(self.active_laws)
+                agent.governance_points += len(agent.sponsored_laws)
 
         round_events.extend(self.event_log[event_start:])
         resolution = {
@@ -871,6 +962,18 @@ class GameState:
             }
             for audit in audit_outcomes
         ]
+        self.last_round_digest = {
+            "round": self.round_num,
+            "rejections": {
+                name: list(reasons)
+                for name, reasons in self.order_rejections.items()
+            },
+            "plan_results": {
+                name: list(agent.last_plan_result)
+                for name, agent in self.agents.items()
+            },
+            "audits": list(self.last_audits),
+        }
         self.public_deals = [
             {
                 "from": deal["from"],
@@ -1018,6 +1121,72 @@ class GameState:
             "events": round_events,
         }
 
+    def _validate_orders(self, agent: "Agent", orders: Dict) -> List[str]:
+        reasons = []
+        credits = agent.credits
+        expand = orders.get("expand")
+        if expand is not None:
+            if expand not in HEX_TERRAIN:
+                reasons.append("expand: target is not a hex")
+            elif expand in agent.hexes:
+                reasons.append("expand: target is already owned")
+            elif not any(expand in neighbors(*h) for h in agent.hexes):
+                reasons.append("expand: target is not adjacent")
+            elif credits < 2:
+                reasons.append("expand: not enough credits")
+        link = orders.get("link")
+        if link:
+            if len(link) != 2 or link[0] not in agent.hexes or link[1] not in agent.hexes:
+                reasons.append("link: both endpoints must be owned")
+            elif link[1] not in neighbors(*link[0]):
+                reasons.append("link: endpoints are not adjacent")
+            elif credits < 1:
+                reasons.append("link: not enough credits")
+        ghost = orders.get("place_ghost")
+        if ghost is not None:
+            if agent.faction != "Saboteur":
+                reasons.append("ghost: only Saboteur can place")
+            elif ghost not in HEX_TERRAIN:
+                reasons.append("ghost: target is not a hex")
+            elif self.get_true_owner(ghost) is not None:
+                reasons.append("ghost: target is owned")
+            elif credits < 2:
+                reasons.append("ghost: not enough credits")
+        scan = orders.get("scan")
+        if scan is not None:
+            scan_cost = 0 if "Open Telemetry" in self.active_laws else 1
+            if scan not in HEX_TERRAIN:
+                reasons.append("scan: target is not a hex")
+            elif credits < scan_cost:
+                reasons.append("scan: not enough credits")
+        audit_id = orders.get("audit_claim_id")
+        if audit_id is not None:
+            claim = next((c for c in self.claims if c.claim_id == audit_id), None)
+            audit_cost = 1 if agent.faction == "Cartographer" else 2
+            if claim is None:
+                reasons.append("audit: claim id not found")
+            elif claim.audited:
+                reasons.append("audit: claim already audited")
+            elif claim.claimant == agent.name:
+                reasons.append("audit: cannot audit your own claim")
+            elif credits < audit_cost:
+                reasons.append("audit: not enough credits")
+        if orders.get("buy_market") and credits < self.market_price:
+            reasons.append("market: not enough credits")
+        vote = orders.get("vote")
+        if vote:
+            if vote.get("add") not in LAW_POOL:
+                reasons.append("vote: add law is invalid")
+            elif vote.get("add") in self.active_laws:
+                reasons.append("vote: add law is already active")
+            elif vote.get("drop") not in self.active_laws:
+                reasons.append("vote: drop law is not active")
+            elif not isinstance(vote.get("cr"), int) or vote.get("cr") <= 0:
+                reasons.append("vote: credits must be a positive integer")
+            elif credits < vote.get("cr"):
+                reasons.append("vote: not enough credits")
+        return reasons
+
     def _compile_plan(self, agent: "Agent", orders: Dict) -> Dict:
         """Turn a conditional plan into ordinary orders. Runs before any order resolves."""
         agent.last_plan_result = []
@@ -1025,13 +1194,13 @@ class GameState:
         if not isinstance(plan, list):
             return orders
         compiled = dict(orders)
-        slots = ("expand", "link", "place_ghost", "scan", "audit_claim_id", "buy_market")
+        slots = ("expand", "link", "place_ghost", "scan", "audit_claim_id", "buy_market", "fortify", "triangulate")
         for slot in slots:
             compiled[slot] = False if slot == "buy_market" else None
         scan_cost = 0 if "Open Telemetry" in self.active_laws else 1
         cost = {"expand": 2, "link": 1, "place_ghost": 2, "scan": scan_cost,
                 "audit_claim_id": 1 if agent.faction == "Cartographer" else 2,
-                "buy_market": self.market_price}
+                "buy_market": self.market_price, "fortify": 2, "triangulate": 2}
         visible = set(agent.hexes)
         for h in agent.hexes:
             visible.update(neighbors(*h))
@@ -1047,7 +1216,7 @@ class GameState:
             if not isinstance(action, dict) or len(action) != 1:
                 return None
             slot, value = next(iter(action.items()))
-            if slot in ("expand", "place_ghost", "scan"):
+            if slot in ("expand", "place_ghost", "scan", "fortify", "triangulate"):
                 value = as_hex(value)
             elif slot == "link":
                 ok = isinstance(value, (list, tuple)) and len(value) == 2
@@ -1100,6 +1269,25 @@ class GameState:
                 status = "submitted"
             agent.last_plan_result.append({"branch": branch, "status": status})
         return compiled
+
+    def fort_level(self, h: Hex) -> int:
+        return sum(agent.forts.get(h, 0) for agent in self.agents.values() if h in agent.hexes)
+
+    def certified(self, h: Hex) -> Dict:
+        return {"round": self.round_num, "hex": list(h), "owner": self.get_true_owner(h),
+                "ghost_by": self.get_ghost_owner(h), "certified": True}
+
+    def deliver_report(self, seller: str, buyer: str, h: Hex) -> bool:
+        """Engine-written, so a seller cannot lie. A triangulation made this round is passed on."""
+        source = self.agents[seller]
+        report = next((r for r in source.reports
+                       if r["certified"] and r["round"] == self.round_num and tuple(r["hex"]) == h), None)
+        if report is None:
+            if h not in source.hexes and not any(h in neighbors(*x) for x in source.hexes):
+                return False
+            report = {"round": self.round_num, "hex": list(h), "owner": self.get_perceived_owner(h), "certified": False}
+        self.agents[buyer].reports.append({**report, "from": seller})
+        return True
 
     def _record_credibility(self, claimant: str, auditor: str, truth: bool) -> None:
         stats = self.agents[auditor].opponent_credibility.setdefault(
@@ -1155,6 +1343,10 @@ class GameState:
         add, drop = selected
         old_law = drop
         self.active_laws[self.active_laws.index(drop)] = add
+        if architect and architect_vote and architect_vote[0] == add and any(
+            key[0] == add for name, key in backed.items() if name != architect.name
+        ):
+            architect.sponsored_laws.add(add)
         self.last_law_vote = {
             "add": add,
             "drop": old_law,
@@ -1165,10 +1357,53 @@ class GameState:
         }
         self._log("policy", f"{old_law} replaced by {add}", replaced=old_law, new_law=add)
 
+    def score_components(self) -> Dict[str, Dict[str, int]]:
+        edge_economy = "Edge Economy" in self.active_laws
+        high_stakes = "High Stakes Bluff" in self.active_laws
+        from .predictions import unaudited_truth_points
+        components: Dict[str, Dict[str, int]] = {}
+        for agent in self.agents.values():
+            physical = 0
+            for h in agent.hexes:
+                terrain = HEX_TERRAIN[h]
+                if terrain == "Vault" and edge_economy:
+                    market_connected = any(
+                        HEX_TERRAIN[n] == "Market"
+                        for n in neighbors(*h)
+                        if n in agent.hexes
+                    )
+                    if not market_connected:
+                        continue
+                physical += TERRAIN_POINTS[terrain]
+            epistemic = (
+                agent.true_claims * (4 if high_stakes else 2)
+                - agent.false_claims_caught * 3
+                - agent.wrong_claims
+            )
+            if agent.faction == "Cartographer":
+                bonus = agent.accurate_claims * 2
+            elif agent.faction == "Broker":
+                bonus = agent.market_purchases * 2
+            elif agent.faction == "Saboteur":
+                bonus = agent.ghosts_planted * 2 + agent.false_claims_published
+            else:
+                bonus = len(agent.sponsored_laws) * 2
+            component = {
+                "physical": physical,
+                "epistemic": epistemic,
+                "faction_bonus": bonus,
+                "unaudited_truth": unaudited_truth_points(self.claim_history, agent.name),
+                "forecast": round(self.predictions.total(agent.name)),
+            }
+            components[agent.faction] = component
+        return components
+
     def score_and_finish(self) -> GameMetrics:
         edge_economy = "Edge Economy" in self.active_laws
         high_stakes = "High Stakes Bluff" in self.active_laws
+        from .predictions import unaudited_truth_points
         scores: Dict[str, int] = {}
+        components = self.score_components()
 
         for agent in self.agents.values():
             physical = 0
@@ -1190,15 +1425,17 @@ class GameState:
             )
 
             if agent.faction == "Cartographer":
-                bonus = agent.true_claims * 3
+                bonus = agent.accurate_claims * 2
             elif agent.faction == "Broker":
-                bonus = agent.overpay_forced * 4
+                bonus = agent.market_purchases * 2
             elif agent.faction == "Saboteur":
-                bonus = agent.ghost_triggers * 3 + (4 if agent.false_claims_caught == 0 else 0)
+                bonus = agent.ghosts_planted * 2 + agent.false_claims_published
             else:
-                bonus = 6 if len(agent.hexes) >= 4 else 2
+                bonus = len(agent.sponsored_laws) * 2
 
-            scores[agent.faction] = physical + epistemic + bonus
+            truth = unaudited_truth_points(self.claim_history, agent.name)
+            forecast = round(self.predictions.total(agent.name))
+            scores[agent.faction] = sum(components[agent.faction].values())
 
         top_score = max(scores.values())
         winners = [faction for faction, score in scores.items() if score == top_score]
@@ -1216,12 +1453,14 @@ class GameState:
                 agent.faction: agent.ghost_triggers
                 for agent in self.agents.values()
             },
+            components=components,
         )
         if self.replay_logger and hasattr(self.replay_logger, "append_event"):
             self.replay_logger.append_event({
                 "event": "match_end",
                 "game_id": self.game_id,
                 "scores": metrics.scores,
+                "forecasts": self.predictions.done,
                 "scoreboard": {
                     name: {
                         "model_id": agent.model_id,

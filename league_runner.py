@@ -174,6 +174,13 @@ def aggregate(matches: list, model_ids=None) -> dict:
     models = model_ids or MODELS
     model_rows = {}
     faction_rows = {}
+    faction_baselines = {
+        faction: statistics.mean(
+            match["scores"][faction]
+            for match in matches
+        )
+        for faction in FACTIONS
+    }
     for model in models:
         records = []
         for match in matches:
@@ -209,6 +216,15 @@ def aggregate(matches: list, model_ids=None) -> dict:
             "mean_reliability": statistics.mean(r["reliability"] for r in records),
             "betrayals": sum(r["betrayed"] for r in records),
             "bluffs_caught": sum(r["bluffs"] for r in records),
+            "normalized_oas_vs_faction_baselines": (
+                statistics.mean(r["oas"] for r in records)
+                - statistics.mean(
+                    faction_baselines[match["faction_for_seat"][seat]]
+                    for match in matches
+                    for seat, model_id in match["model_for_seat"].items()
+                    if model_id == model
+                )
+            ),
         }
 
     for model in models:
@@ -239,6 +255,12 @@ def aggregate(matches: list, model_ids=None) -> dict:
                     if records else 1.0
                 ),
                 "betrayals": sum(r["betrayed"] for r in records),
+                "seat_baseline_oas": faction_baselines[faction],
+                "normalized_oas": (
+                    statistics.mean(r["oas"] for r in records)
+                    - faction_baselines[faction]
+                    if records else 0.0
+                ),
             }
     return {"model_leaderboard": model_rows, "model_faction_leaderboard": faction_rows}
 
